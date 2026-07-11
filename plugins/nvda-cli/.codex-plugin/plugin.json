@@ -1,0 +1,40 @@
+{
+  "name": "nvda-cli",
+  "version": "0.1.0",
+  "description": "Use NVDACli from Codex to inspect NVDA and test add-ons.",
+  "author": {
+    "name": "Cary Rowen",
+    "email": "manchen_0528@outlook.com",
+    "url": "https://github.com/cary-rowen"
+  },
+  "homepage": "https://github.com/cary-rowen/nvdaCli",
+  "repository": "https://github.com/cary-rowen/nvdaCli",
+  "license": "GPL-2.0-or-later",
+  "keywords": [
+    "nvda",
+    "accessibility",
+    "testing",
+    "automation",
+    "cli"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "NVDACli",
+    "shortDescription": "Automate NVDA add-on testing",
+    "longDescription": "Inspect NVDA, automate accessible UI actions, capture output and logs, and manage add-on test lifecycles through a local CLI.",
+    "developerName": "Cary Rowen",
+    "category": "Developer Tools",
+    "capabilities": [
+      "NVDA inspection",
+      "UI automation",
+      "Add-on testing",
+      "Log capture"
+    ],
+    "websiteURL": "https://github.com/cary-rowen/nvdaCli",
+    "defaultPrompt": [
+      "Use $nvda-addon-qa to inspect current NVDA and this add-on without changing installed state.",
+      "Use $nvda-addon-qa to build, install, and smoke-test the NVDA add-on in this repository.",
+      "Use $nvda-addon-qa to reproduce this NVDA issue and return bounded UI, speech, and log evidence."
+    ]
+  }
+}

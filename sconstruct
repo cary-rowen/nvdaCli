@@ -1,4 +1,4 @@
-# NVDA add-on template SCONSTRUCT file
+# NVDACli SCons build script
 # Copyright (C) 2012-2025 Rui Batista, Noelia Martinez, Joseph Lee
 # This file is covered by the GNU General Public License.
 # See the file COPYING.txt for more details.
@@ -19,11 +19,10 @@ from SCons.Script import EnsurePythonVersion, Variables, BoolVariable, Environme
 # Imports for type hints
 from SCons.Node import FS
 
-# Add-on localization exchange facility and the template requires Python 3.10.
-# For best practice, use Python 3.11 or later to align with NVDA development.
-EnsurePythonVersion(3, 10)
+# Match the Python runtime used by the supported NVDA releases.
+EnsurePythonVersion(3, 13)
 
-# Bytecode should not be written for build vars module to keep the repository root folder clean.
+# Avoid writing bytecode while loading build variables.
 sys.dont_write_bytecode = True
 
 import buildVars  # NOQA: E402
@@ -115,6 +114,11 @@ if (readmeFile := Path("readme.md")).is_file():
 	readmePath = docsDir / buildVars.baseLanguage / readmeFile
 	readmeTarget = env.Command(str(readmePath), str(readmeFile), Copy("$TARGET", "$SOURCE"))
 	env.Depends(addon, readmeTarget)
+
+if (licenseFile := Path("COPYING.txt")).is_file():
+	licensePath = addonDir / licenseFile.name
+	licenseTarget = env.Command(str(licensePath), str(licenseFile), Copy("$TARGET", "$SOURCE"))
+	env.Depends(addon, licenseTarget)
 
 for mdFile in env.Glob(docsDir/"*/*.md"):
 	# the title of the html file is translated based on the contents of something in the moFile for a language.

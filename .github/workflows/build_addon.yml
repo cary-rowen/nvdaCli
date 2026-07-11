@@ -1,84 +1,206 @@
-name: build addon
+name: CI and release
 
 on:
   push:
-    tags: ["*"]
-    # To build on main/master branch, uncomment the following line:
-    # branches: [ main , master ]
-
+    branches: [main, master]
+    tags: ["v*"]
   pull_request:
-    branches: [ main, master ]
-
+    branches: [main, master]
   workflow_dispatch:
   workflow_call:
 
-jobs:
-  build:
-    # Building the add-on template as an add-on does not make sense (and fails).
-    # Do not modify this repo name with your own one! (should remain the template)
-    if: github.repository != 'nvaccess/addonTemplate'
+permissions:
+  contents: read
 
-    runs-on: ubuntu-latest
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
 
     steps:
-    - name: Checkout repo
+    - name: Check out repository
       uses: actions/checkout@v7
+    - name: Check out Codex 0.144.1 metadata validators
+      if: runner.os == 'Linux'
+      uses: actions/checkout@v7
+      with:
+        repository: openai/codex
+        ref: 44918ea10c0f99151c6710411b4322c2f5c96bea # Codex CLI 0.144.1
+        path: codex-validator
+        sparse-checkout: |
+          codex-rs/skills/src/assets/samples/plugin-creator/scripts/validate_plugin.py
+          codex-rs/skills/src/assets/samples/skill-creator/scripts/quick_validate.py
+        sparse-checkout-cone-mode: false
+        fetch-depth: 1
     - name: Install uv
       uses: astral-sh/setup-uv@v7
       with:
         enable-cache: true
     - name: Install dependencies
+      run: uv sync --locked
+    - name: Run code quality checks
+      if: runner.os == 'Linux'
       run: |
-        sudo apt-get update  -y
-        sudo apt-get install -y gettext
-        uv sync
+        uv run ruff check addon/globalPlugins/ plugins/nvda-cli/scripts/ tests/ nvdacli.py
+        uv run ruff format --check addon/globalPlugins/ plugins/nvda-cli/scripts/ tests/ nvdacli.py
+        uv run python -m compileall addon/globalPlugins/ plugins/nvda-cli/scripts/ nvdacli.py
+    - name: Check Codex 0.144.1 metadata compatibility
+      if: runner.os == 'Linux'
+      run: |
+        uv run python codex-validator/codex-rs/skills/src/assets/samples/plugin-creator/scripts/validate_plugin.py plugins/nvda-cli
+        uv run python codex-validator/codex-rs/skills/src/assets/samples/skill-creator/scripts/quick_validate.py plugins/nvda-cli/skills/nvda-addon-qa
+    - name: Run tests
+      run: uv run python -m unittest discover -s tests -v
+    - name: Test standalone CLI on Python 3.13
+      run: uv run --no-project --python 3.13 python tests/test_nvdacli.py -v
 
-    - name: Code checks
-      run: export SKIP=no-commit-to-branch; uv run pre-commit run --all-files
-
-    - name: building addon
-      run: uv run scons && uv run scons pot
-
-    - uses: actions/upload-artifact@v7
-      with:
-        name: packaged_addon
-        path: |
-          ./*.nvda-addon
-        archive: false
-
-    - uses: actions/upload-artifact@v7
-      with:
-        name: translation_template
-        path: |
-          ./*.pot
-        archive: false
-
-  upload_release:
+  compatibility:
+    name: NVDA API compatibility (${{ matrix.label }})
     runs-on: ubuntu-latest
-    if: ${{ startsWith(github.ref, 'refs/tags/') }}
-    needs: ["build"]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - label: "2026.1"
+          nvdaRef: release-2026.1
+        - label: master
+          nvdaRef: master
+
+    steps:
+    - name: Check out repository
+      uses: actions/checkout@v7
+    - name: Check out NVDA core
+      uses: actions/checkout@v7
+      with:
+        repository: nvaccess/nvda
+        ref: ${{ matrix.nvdaRef }}
+        path: nvda-core
+        sparse-checkout: source
+        fetch-depth: 1
+    - name: Install uv
+      uses: astral-sh/setup-uv@v7
+      with:
+        enable-cache: true
+    - name: Install dependencies
+      run: uv sync --locked
+    - name: Type-check against NVDA
+      run: uv run pyright
+
+  build:
+    name: Build release assets
+    runs-on: ubuntu-latest
+    needs: [test, compatibility]
+
+    steps:
+    - name: Check out repository
+      uses: actions/checkout@v7
+    - name: Install uv
+      uses: astral-sh/setup-uv@v7
+      with:
+        enable-cache: true
+    - name: Install gettext
+      run: sudo apt-get update -y && sudo apt-get install -y gettext
+    - name: Install dependencies
+      run: uv sync --locked
+    - name: Verify release tag
+      if: startsWith(github.ref, 'refs/tags/')
+      shell: bash
+      run: |
+        version="$(uv run python -c 'import buildVars; print(buildVars.addon_info["addon_version"])')"
+        test "$GITHUB_REF_NAME" = "v$version" || {
+          echo "Tag $GITHUB_REF_NAME does not match add-on version $version" >&2
+          exit 1
+        }
+    - name: Build NVDA add-on and translation template
+      run: uv run scons && uv run scons pot
+    - name: Package client components
+      shell: bash
+      run: |
+        version="$(uv run python -c 'import buildVars; print(buildVars.addon_info["addon_version"])')"
+        mkdir dist
+        cp ./*.nvda-addon dist/
+        cp plugins/nvda-cli/scripts/nvdacli.py dist/nvdacli.py
+        cp COPYING.txt dist/COPYING.txt
+        git archive --format=zip --output="dist/nvdacli-${version}-codex-plugin.zip" HEAD \
+          plugins/nvda-cli .agents/plugins/marketplace.json readme.md COPYING.txt
+    - name: Verify release assets
+      shell: bash
+      run: |
+        version="$(uv run python -c 'import buildVars; print(buildVars.addon_info["addon_version"])')"
+        addon="$(find dist -maxdepth 1 -name '*.nvda-addon' -print -quit)"
+        plugin="$(find dist -maxdepth 1 -name 'nvdacli-*-codex-plugin.zip' -print -quit)"
+        test -n "$addon" && test -n "$plugin"
+        unzip -t "$addon"
+        unzip -Z1 "$addon" | grep -Fx 'COPYING.txt'
+        unzip -Z1 "$addon" | grep -Fx 'globalPlugins/nvdaCli/__init__.py'
+        unzip -t "$plugin"
+        unzip -Z1 "$plugin" | grep -Fx '.agents/plugins/marketplace.json'
+        unzip -Z1 "$plugin" | grep -Fx 'plugins/nvda-cli/.codex-plugin/plugin.json'
+        unzip -Z1 "$plugin" | grep -Fx 'plugins/nvda-cli/scripts/nvdacli.py'
+        ! unzip -Z1 "$addon" | grep -E '(^|/)(__pycache__|.*\.py[co]$)'
+        ! unzip -Z1 "$plugin" | grep -E '(^|/)(__pycache__|.*\.py[co]$)'
+        uv run python dist/nvdacli.py --help > /dev/null
+        uv run python dist/nvdacli.py --version | grep -Fx "nvdacli.py $version"
+        test -s dist/COPYING.txt
+    - name: Upload NVDA add-on
+      uses: actions/upload-artifact@v7
+      with:
+        path: dist/*.nvda-addon
+        archive: false
+    - name: Upload standalone CLI
+      uses: actions/upload-artifact@v7
+      with:
+        name: standalone-cli
+        path: |
+          dist/nvdacli.py
+          dist/COPYING.txt
+    - name: Upload Codex plugin
+      uses: actions/upload-artifact@v7
+      with:
+        path: dist/nvdacli-*-codex-plugin.zip
+        archive: false
+
+  release:
+    name: Publish GitHub release
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [build]
     permissions:
       contents: write
+
     steps:
-    - uses: actions/checkout@v7
-    - name: download all artifacts
+    - name: Check out repository
+      uses: actions/checkout@v7
+    - name: Download release assets
       uses: actions/download-artifact@v8
       with:
-        path: .
+        path: dist
         merge-multiple: true
-    - name: Display structure of downloaded files
-      run: ls -R
-    - name: Calculate sha256
+    - name: Prepare release notes and checksums
+      shell: bash
       run: |
-        echo -e "\nSHA256: " >> changelog.md
-        sha256sum *.nvda-addon >> changelog.md
-
-    - name: Release
+        version="${GITHUB_REF_NAME#v}"
+        awk -v heading="## $version" '
+          $0 == heading { found=1 }
+          found && /^## / && $0 != heading { exit }
+          found { print }
+          END { if (!found) exit 1 }
+        ' changelog.md > release-notes.md
+        cd dist
+        sha256sum *.nvda-addon nvdacli.py nvdacli-*-codex-plugin.zip COPYING.txt > SHA256SUMS.txt
+    - name: Publish release
       uses: softprops/action-gh-release@v3
       with:
         files: |
-          *.nvda-addon
-          *.pot
-        body_path: changelog.md
+          dist/*.nvda-addon
+          dist/nvdacli.py
+          dist/nvdacli-*-codex-plugin.zip
+          dist/COPYING.txt
+          dist/SHA256SUMS.txt
+        body_path: release-notes.md
         fail_on_unmatched_files: true
-        prerelease: ${{ contains(github.ref, '-') }}
+        prerelease: ${{ contains(github.ref_name, '-') }}

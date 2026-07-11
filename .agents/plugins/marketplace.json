@@ -1,0 +1,20 @@
+{
+  "name": "nvdacli",
+  "interface": {
+    "displayName": "NVDACli"
+  },
+  "plugins": [
+    {
+      "name": "nvda-cli",
+      "source": {
+        "source": "local",
+        "path": "./plugins/nvda-cli"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

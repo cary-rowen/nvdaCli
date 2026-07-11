@@ -1,0 +1,4 @@
+interface:
+  display_name: "NVDA Add-on QA"
+  short_description: "Automate NVDA add-on testing end to end"
+  default_prompt: "Use $nvda-addon-qa to inspect or test this NVDA add-on, preserving installed state unless lifecycle changes are explicitly requested."
